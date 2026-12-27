@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>TradePro AA CRM</title>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lucide@0.383.0/dist/umd/lucide.min.js"></script>
+<style type="text/tailwindcss">
+body{@apply bg-slate-50 text-slate-800 text-sm}
+.card{@apply bg-white border border-slate-200 rounded-lg p-4}
+input,select,textarea{@apply w-full border border-slate-200 rounded-md px-3 py-2 bg-white outline-none focus:border-blue-500}
+.btn{@apply inline-flex items-center justify-center gap-1 rounded-md px-3 py-2 bg-slate-900 text-white font-medium}
+.alt{@apply bg-white text-slate-700 border border-slate-200}
+.badge{@apply rounded px-2 py-0.5 text-xs font-medium}
+label{@apply block text-xs text-slate-500 mb-1}
+h2{@apply text-lg font-semibold}
+td,th{@apply p-2 text-left border-b border-slate-100 whitespace-nowrap}
+.nav{@apply flex flex-col md:flex-row items-center gap-1 md:gap-2 p-2 rounded-md text-[10px] md:text-sm text-slate-500 md:w-full}
+.on{@apply bg-slate-100 text-blue-700 font-semibold}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="modal" class="hidden fixed inset-0 z-20 bg-slate-900/40 overflow-auto p-3"></div>
+<script>
+const API=''; // TEMPEL URL WEB APP APPS SCRIPT DI SINI
+const KEY='tradepro_crm_v1',AAs=['viona','putri','henny','yaya','diana','bila'];
+const SRC=['Canvasing Offline','Sosmed','Database Pribadi','Database Kantor','Dating Apps'];
+const ST=['Baru','Follow-Up','Appointment','Regol','Closing','Cold/Lost'];
+const COL=['bg-slate-100 text-slate-600','bg-amber-50 text-amber-700','bg-blue-50 text-blue-700','bg-violet-50 text-violet-700','bg-emerald-50 text-emerald-700','bg-rose-50 text-rose-700'];
+const $=s=>document.querySelector(s),val=id=>($('#'+id)?.value||'').trim();
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const ymd=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const today=()=>ymd(new Date()),add=(s,n)=>{const d=new Date(s+'T12:00');d.setDate(d.getDate()+n);return ymd(d)};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const cap=s=>s?s[0].toUpperCase()+s.slice(1):'';
+const mk=(u,r='aa')=>({u,n:cap(u),r,p:r=='admin'?'admin123':u+'123'});
+const fresh=()=>({users:[mk('admin','admin'),...AAs.map(a=>mk(a))],p:[],logs:[],targets:[],url:'',q:[]});
+function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&Array.isArray(d.users))return Object.assign(fresh(),d)}catch(e){}return fresh()}
+let S=load(),me=null,page='dash',F={},month=today().slice(0,7),period='Bulanan',day='',tdate=today(),chart;
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert('Penyimpanan browser gagal. Segera Backup JSON.')}}
+const lead=()=>me.r=='admin';
+const mine=a=>lead()?a:a.filter(x=>x.aa==me.u);
+const name=u=>S.users.find(x=>x.u==u)?.n||u;
+const aas=()=>S.users.filter(x=>x.r=='aa');
+const opt=(a,v,all)=>(all?`<option value="">${all}</option>`:'')+a.map(x=>{const[k,t]=Array.isArray(x)?x:[x,x];return`<option value="${esc(k)}" ${k==v?'selected':''}>${esc(t)}</option>`}).join('');
+const field=(id,l,v='',type='text',ex='')=>`<div><label for="${id}">${l}</label><input id="${id}" type="${type}" value="${esc(v)}" ${ex}></div>`;
+const sel=(id,l,a,v)=>`<div><label for="${id}">${l}</label><select id="${id}">${opt(a,v)}</select></div>`;
+const badge=s=>`<span class="badge ${COL[ST.indexOf(s)]}">${esc(s)}</span>`;
+const btn=(t,f,c='')=>`<button type="button" class="btn ${c}" onclick="${f}">${t}</button>`;
+const empty=t=>`<div class="card text-center text-slate-500 py-8">${t}</div>`;
+
+/* Sinkron Google Sheets */
+let busy=false;
+function sync(sheet,row){if(S.url){S.q.push({sheet,row});save();flush()}}
+async function flush(){if(busy||!S.url)return;busy=true;
+ while(S.q.length){try{const r=await fetch(S.url,{method:'POST',body:JSON.stringify(S.q[0])});if(!(await r.json()).ok)throw 0;S.q.shift();S.live=true}catch(e){S.live=false;break}save()}
+ busy=false;save();const el=$('#sync');if(el)el.textContent=status()}
+const status=()=>S.url&&S.live?'Tersambung (Live)':'Lokal'+(S.q.length?` (${S.q.length} antre)`:'');
+const sheetP=p=>sync('Database AA',{ID:p.id,AA:name(p.aa),'Nama Prospek':p.nama,'No HP':p.hp,Pekerjaan:p.kerja,Alamat:p.alamat,Sumber:p.src,Status:p.del?'Dihapus':p.st,Data:p.hot,'Tgl App Pertama':p.app,'Follow Up Terakhir':p.last,'Jumlah Telepon':p.calls,Remarks:p.note,Dibuat:p.created,Diubah:today()});
+
+/* Login */
+function login(){const u=val('u').toLowerCase().replace(/\s/g,''),x=S.users.find(a=>a.u==u&&a.p==$('#pw').value);if(!x)return alert('Username atau password salah.');me=x;page='dash';F={};render();flush()}
+function repair(){const d=fresh();S.users=S.users.filter(x=>x&&x.u&&x.p);d.users.forEach(u=>{if(!S.users.some(x=>x.u==u.u))S.users.push(u)});for(const k of['p','logs','targets','q'])S[k]=Array.isArray(S[k])?S[k].filter(Boolean):[];save();me=null;render();alert('Sesi direset dan data diperiksa. Prospek tidak dihapus.')}
+function out(){me=null;F={};render()}
+const go=p=>{page=p;render()};
+
+function render(){
+ chart?.destroy();chart=null;closeM();
+ if(!me){$('#app').innerHTML=`<div class="min-h-screen grid place-items-center p-4"><form class="card w-full max-w-sm space-y-3" onsubmit="event.preventDefault();login()"><h1 class="text-xl font-bold">TradePro <span class="text-blue-700">AA CRM</span></h1>${field('u','Username','','text','autocomplete="username" autocapitalize="none"')}${field('pw','Password','','password')}<button class="btn w-full">Masuk</button>${btn('Reset Sesi / Perbaiki Data','repair()','alt w-full')}</form></div>`;return}
+ const N=[['dash','layout-dashboard','Dashboard'],['pros','users','Prospek'],['fu','bell','Follow-Up'],['log','history','Log'],['target','target','Target'],['akun','settings',lead()?'Admin':'Akun']];
+ const due=mine(S.p).filter(p=>p.next&&p.next<=today()).length;
+ $('#app').innerHTML=`<aside class="fixed z-10 bottom-0 inset-x-0 md:top-0 md:right-auto md:w-52 bg-white border-t md:border-r border-slate-200 p-1 md:p-3" style="padding-bottom:env(safe-area-inset-bottom)"><div class="hidden md:block font-bold p-2 mb-2">TradePro AA CRM<div class="font-normal text-xs text-slate-500">${esc(me.n)}, ${lead()?'Leader':'AA'}</div></div><nav class="flex justify-around md:flex-col">${N.map(n=>`<button class="nav ${page==n[0]?'on':''}" onclick="go('${n[0]}')"><i data-lucide="${n[1]}" class="w-4 h-4"></i>${n[2]}</button>`).join('')}</nav></aside><main class="md:ml-52 p-3 md:p-6 pb-24 space-y-3 max-w-6xl">${due&&page!='fu'?`<button class="w-full text-left card !bg-amber-50 !border-amber-200" onclick="go('fu')">${due} prospek perlu di-follow-up hari ini atau sudah terlewat. Buka pengingat</button>`:''}<div id="view" class="space-y-3"></div></main>`;
+ ({dash,pros,fu,log,target,akun})[page]();icons()}
+const icons=()=>window.lucide?.createIcons();
+const V=h=>$('#view').innerHTML=h;
+
+/* Dashboard */
+const inM=(d,m)=>(d||'').startsWith(m);
+const count=(a,m)=>[a.filter(p=>inM(p.created,m)).length,a.filter(p=>inM(p.app,m)).length,a.filter(p=>inM(p.regol,m)).length,a.filter(p=>inM(p.closing,m)).length];
+function dash(){
+ const a=mine(S.p),c=count(a,month),app=c[1],todayN=a.filter(p=>p.created==today()).length;
+ const board=aas().map(u=>({u,c:count(S.p.filter(p=>p.aa==u.u),month),on:S.p.some(p=>p.aa==u.u&&p.created==today())})).sort((x,y)=>y.c[3]-x.c[3]||y.c[1]-x.c[1]||y.c[2]-x.c[2]||y.c[0]-x.c[0]);
+ V(`<div class="flex justify-between gap-2 items-center"><h2>Dashboard</h2><input class="!w-44" type="month" value="${month}" onchange="month=this.value||today().slice(0,7);render()"></div>
+ ${S.p.length?'':empty('Belum ada prospek.<br><br>'+btn('Tambah Prospek Pertama','form()'))}
+ <div class="card"><b>Target bulan ${month}: 20 App = 1 Closing</b><div class="h-2 bg-slate-100 rounded my-2"><div class="h-2 bg-blue-600 rounded" style="width:${Math.min(100,app*5)}%"></div></div>${app}/20 App, kurang ${Math.max(0,20-app)}. Closing ${c[3]}/1. <b>${app>=20&&c[3]>=1?'Tercapai':'Belum tercapai'}</b>${lead()?'<div class="text-xs text-slate-500">Angka di atas adalah total tim. Capaian per AA ada di leaderboard.</div>':`<div class="text-xs mt-1">Data entry hari ini: ${todayN}/1 ${todayN?'(terpenuhi)':'(belum)'}</div>`}</div>
+ <div class="grid grid-cols-2 md:grid-cols-4 gap-3">${['Total Prospek','Regol','Appointment','Closing'].map((t,i)=>`<div class="card"><label>${t} bulan ini</label><div class="text-2xl font-semibold">${[c[0],c[2],c[1],c[3]][i]}</div></div>`).join('')}</div>
+ <div class="card"><div class="flex gap-1 overflow-x-auto mb-2">${['Harian','Mingguan','Bulanan','Quartal','Semester','Tahunan'].map(x=>btn(x,`period='${x}';render()`,x==period?'':'alt')).join('')}</div><div class="h-64"><canvas id="ch"></canvas></div></div>
+ <div class="card overflow-x-auto"><b>Leaderboard Tim AA (${month})</b><table class="w-full"><tr><th>#</th><th>AA</th><th>Prospek</th><th>App</th><th>Regol</th><th>Closing</th><th>Rasio 20:1</th></tr>${board.map((b,i)=>`<tr><td>${i+1}</td><td>${esc(b.u.n)} ${b.on?'<span class="badge bg-emerald-50 text-emerald-700">Aktif Hari Ini</span>':''}</td>${b.c.map(n=>`<td>${n}</td>`).join('')}<td>${b.c[3]?(b.c[1]/b.c[3]).toFixed(1)+':1':'-'}</td></tr>`).join('')}</table></div>`);
+ draw(a)}
+function draw(a){
+ if(!window.Chart)return;const now=new Date(),y=+month.slice(0,4),B=[];
+ const push=(l,s,e)=>B.push([l,s,e]);
+ if(period=='Harian')for(let i=13;i>=0;i--){const d=add(today(),-i);push(d.slice(5),d,d)}
+ else if(period=='Mingguan'){const mon=add(today(),-((now.getDay()+6)%7));for(let i=7;i>=0;i--){const d=add(mon,-7*i);push(d.slice(5),d,add(d,6))}}
+ else if(period=='Tahunan')for(let i=4;i>=0;i--)push(''+(y-i),`${y-i}-01-01`,`${y-i}-12-31`);
+ else{const n={Bulanan:1,Quartal:3,Semester:6}[period];for(let m=0;m<12;m+=n){const k=v=>`${y}-${String(v).padStart(2,'0')}`;push(n==1?k(m+1):(n==3?'Q':'S')+(m/n+1),k(m+1)+'-01',k(m+n)+'-31')}}
+ chart=new Chart($('#ch'),{type:'bar',data:{labels:B.map(b=>b[0]),datasets:[['Prospek','created','#94a3b8'],['App','app','#2563eb'],['Regol','regol','#7c3aed'],['Closing','closing','#059669']].map(([label,k,backgroundColor])=>({label,backgroundColor,data:B.map(b=>a.filter(p=>p[k]&&p[k]>=b[1]&&p[k]<=b[2]).length)}))},options:{maintainAspectRatio:false,scales:{y:{beginAtZero:true,ticks:{precision:0}}}}})}
+
+/* Prospek */
+const SORT={Terbaru:(a,b)=>b.ts-a.ts,Terlama:(a,b)=>a.ts-b.ts,'Follow-Up Terdekat':(a,b)=>near(a.next,b.next),'Nama A–Z':(a,b)=>a.nama.localeCompare(b.nama),'Nama Z–A':(a,b)=>b.nama.localeCompare(a.nama),'Hot First':(a,b)=>(b.hot=='Hot')-(a.hot=='Hot'),'Urutan Pipeline':(a,b)=>ST.indexOf(a.st)-ST.indexOf(b.st),'Panggilan Terbanyak':(a,b)=>b.calls-a.calls,'Panggilan Terdikit':(a,b)=>a.calls-b.calls,'Meeting Terdekat':(a,b)=>near(a.app,b.app),'Regol Terbaru':(a,b)=>(b.regol||'').localeCompare(a.regol||'')};
+const near=(a,b)=>{const k=d=>!d?'3':d>=today()?'1'+d:'2'+d;return k(a).localeCompare(k(b))};
+function pros(){
+ const s=(k,a,all)=>`<select aria-label="${all}" onchange="F.${k}=this.value;list()">${opt(a,F[k],all)}</select>`;
+ V(`<div class="flex justify-between gap-2"><h2>Prospek</h2><div class="flex gap-2">${btn('Export CSV','csv()','alt')}${btn('+ Tambah','form()')}</div></div>
+ <div class="grid grid-cols-2 md:grid-cols-3 gap-2"><input placeholder="Cari nama, HP, catatan…" value="${esc(F.q||'')}" oninput="F.q=this.value;list()">${s('st',ST,'Semua Status')}${s('src',SRC,'Semua Sumber')}${lead()?s('aa',aas().map(u=>[u.u,u.n]),'Semua AA'):''}<select aria-label="Sortir" onchange="F.sort=this.value;list()">${opt(Object.keys(SORT),F.sort)}</select>${btn('Reset Filter & Sortir','F={};render()','alt')}</div><div id="list" class="space-y-2"></div>`);list()}
+function filtered(){const q=(F.q||'').toLowerCase();return mine(S.p).filter(p=>(!F.st||p.st==F.st)&&(!F.src||p.src==F.src)&&(!F.aa||p.aa==F.aa)&&[p.nama,p.hp,p.kerja,p.alamat,p.note,p.link].join(' ').toLowerCase().includes(q)).sort(SORT[F.sort||'Terbaru'])}
+function card(p,extra=''){return`<div class="card"><div class="flex justify-between gap-2"><b>${esc(p.nama)}</b><div>${badge(p.st)} <span class="badge ${p.hot=='Hot'?'bg-orange-50 text-orange-700':'bg-sky-50 text-sky-700'}">${p.hot}</span></div></div><div class="text-slate-500 text-xs my-1">${esc(p.hp)} | ${esc(p.src)}${lead()?' | '+esc(name(p.aa)):''}<br>Panggilan ${p.calls} | FU berikutnya: ${p.next||'selesai'}${p.app?' | App '+p.app:''}<br>${esc(p.note)}</div><div class="flex flex-wrap gap-2">${btn('WA',`wa('${p.id}')`,'!bg-emerald-600')}${btn('Catat Follow-Up Hari Ini',`followForm('${p.id}')`,'alt')}${btn('Edit',`form('${p.id}')`,'alt')}${btn('Hapus',`del('${p.id}')`,'alt')}${extra}</div></div>`}
+function list(){const r=filtered(),n=mine(S.p).length;$('#list').innerHTML=`<div class="text-xs text-slate-500">Menampilkan ${r.length} dari ${n} prospek</div>`+(r.map(p=>card(p)).join('')||empty(n?'Tidak ada yang cocok dengan filter.':btn('Tambah Prospek Pertama','form()')))}
+const get=id=>mine(S.p).find(p=>p.id==id);
+function open_(h){$('#modal').innerHTML=`<div class="card max-w-lg mx-auto my-6 space-y-3">${h}</div>`;$('#modal').classList.remove('hidden')}
+function closeM(){$('#modal').classList.add('hidden')}
+function form(id){const p=id?get(id):{src:SRC[0],st:'Baru',hot:'Cold',calls:0,next:add(today(),2),aa:lead()?aas()[0]?.u:me.u};if(!p)return;
+ open_(`<h2>${id?'Edit':'Tambah'} Prospek</h2>${lead()?sel('faa','Anggota AA',aas().map(u=>[u.u,u.n]),p.aa):''}<div class="grid grid-cols-2 gap-2">${field('nama','Nama Prospek',p.nama)}${field('hp','No. HP/WA',p.hp,'tel')}${field('kerja','Pekerjaan',p.kerja)}${field('alamat','Alamat',p.alamat)}${sel('src','Sumber Data',SRC,p.src)}${sel('st','Status',ST,p.st)}${sel('hot','Hot/Cold',['Hot','Cold'],p.hot)}${field('fapp','Tgl Meeting/App Pertama',p.app,'date')}${field('regol','Tgl Regol',p.regol,'date')}${field('closing','Tgl Closing',p.closing,'date')}${field('calls','Jumlah Panggilan',p.calls,'number','min="0"')}${field('last','FU Terakhir',p.last,'date')}${field('next','FU Berikutnya',p.next,'date')}${field('link','Keterangan/Link Regol',p.link)}</div><label for="note">Keterangan/Remarks</label><textarea id="note">${esc(p.note)}</textarea><div class="flex gap-2">${btn('Simpan',`put('${id||''}')`)}${btn('Batal','closeM()','alt')}</div>`)}
+function stamp(p){if(p.st=='Appointment'&&!p.app)p.app=today();if(p.st=='Regol'&&!p.regol)p.regol=today();if(p.st=='Closing'&&!p.closing)p.closing=today()}
+function put(id){if(!val('nama')||!val('hp'))return alert('Nama dan No. HP wajib diisi.');let p=id?get(id):{id:uid(),ts:Date.now(),created:today()};if(!p)return;
+ for(const k of['nama','hp','kerja','alamat','src','st','hot','regol','closing','last','next','link','note'])p[k]=val(k);
+ p.app=val('fapp');p.calls=Math.max(0,+val('calls')||0);p.aa=lead()?val('faa'):me.u;if(!p.aa)return alert('Tambahkan anggota AA dulu.');stamp(p);if(!id)S.p.push(p);save();sheetP(p);render()}
+function del(id){const p=get(id);if(!p||!confirm('Hapus prospek '+p.nama+'?'))return;S.p=S.p.filter(x=>x!=p);S.logs=S.logs.filter(l=>l.pid!=id);save();sheetP({...p,del:today()});render()}
+function wa(id){const p=get(id);if(!p)return;const n=p.nama,a=name(p.aa);
+ const T={Perkenalan:`Halo ${n}, perkenalkan saya ${a} dari TradePro. Boleh saya berbagi info singkat?`,'Follow-Up H+2':`Halo ${n}, saya ${a}. Menindaklanjuti obrolan kita, apakah ada yang ingin ditanyakan?`,'Konfirmasi Meeting/App':`Halo ${n}, saya ${a}. Konfirmasi jadwal pertemuan kita${p.app?' tanggal '+p.app:''}. Apakah masih bisa?`,'Re-engagement':`Halo ${n}, apa kabar? Saya ${a}. Kalau berkenan, saya ingin menyambung obrolan kita.`,'Panduan Regol':`Halo ${n}, saya ${a}. Saya bantu panduan Registrasi Online: siapkan KTP, email, dan nomor HP aktif. Kapan waktu yang pas?`};
+ let h=p.hp.replace(/\D/g,'').replace(/^0/,'62').replace(/^8/,'628');
+ open_(`<h2>Pesan WA untuk ${esc(n)}</h2>${Object.entries(T).map(([k,t])=>`<a class="btn alt w-full" target="_blank" rel="noopener" href="https://wa.me/${h}?text=${encodeURIComponent(t)}">${k}</a>`).join('')}${btn('Tutup','closeM()','alt')}`)}
+
+/* Follow-up */
+function fu(){const a=mine(S.p).filter(p=>p.next).sort((x,y)=>x.next.localeCompare(y.next));
+ V('<h2>Pengingat Follow-Up</h2>'+[['Terlewat',p=>p.next<today()],['Jatuh Tempo Hari Ini',p=>p.next==today()],['Akan Datang',p=>p.next>today()]].map(([t,f])=>{const r=a.filter(f);return`<h3 class="font-semibold">${t} (${r.length})</h3>`+(r.map(p=>card(p)).join('')||empty('Tidak ada.'))}).join('')+(mine(S.p).length?'':btn('Tambah Prospek Pertama','form()')))}
+function followForm(id){const p=get(id);if(!p)return;open_(`<h2>Follow-Up: ${esc(p.nama)}</h2>${sel('lst','Status',ST,p.st=='Baru'?'Follow-Up':p.st)}${field('llink','Keterangan/Link Regol',p.link)}${field('lnote','Catatan hasil')}${sel('ldone','Jadwal berikutnya',[['0','Ulang H+2'],['1','Tandai selesai']],'0')}${btn('Simpan',`follow('${id}')`)}${btn('Batal','closeM()','alt')}`)}
+function follow(id){const p=get(id);if(!p)return;p.st=val('lst');p.link=val('llink');p.calls++;p.last=today();p.next=val('ldone')=='1'?'':add(today(),2);stamp(p);
+ const l={id:uid(),pid:id,aa:p.aa,nama:p.nama,date:today(),st:p.st,note:val('lnote')};S.logs.push(l);save();sheetP(p);sync('Riwayat Follow-Up',{ID:l.id,Tanggal:l.date,AA:name(l.aa),Prospek:l.nama,Status:l.st,Catatan:l.note});render()}
+function log(){const r=mine(S.logs).filter(l=>(!day||l.date==day)&&(!F.laa||l.aa==F.laa)).reverse();
+ V(`<h2>Log Riwayat Follow-Up</h2><div class="grid grid-cols-2 gap-2"><input type="date" aria-label="Tanggal" value="${day}" onchange="day=this.value;render()">${lead()?`<select aria-label="AA" onchange="F.laa=this.value;render()">${opt(aas().map(u=>[u.u,u.n]),F.laa,'Semua AA')}</select>`:''}</div>${r.map(l=>`<div class="card"><b>${esc(l.nama)}</b> ${badge(l.st)}<div class="text-xs text-slate-500">${l.date} | ${esc(name(l.aa))}</div>${esc(l.note)}</div>`).join('')||empty('Belum ada riwayat.')}`)}
+
+/* Target */
+function target(){const who=lead()?(F.taa||aas()[0]?.u):me.u,t=S.targets.find(x=>x.aa==who&&x.date==tdate)||{v:{}};
+ V(`<h2>Target Pagi & Aktual Sore</h2><div class="grid grid-cols-2 gap-2"><input type="date" aria-label="Tanggal" value="${tdate}" onchange="tdate=this.value||today();render()">${lead()?`<select aria-label="AA" onchange="F.taa=this.value;render()">${opt(aas().map(u=>[u.u,u.n]),who)}</select>`:''}</div><div class="card space-y-2">${SRC.map((s,i)=>`<b>${s}</b><div class="grid grid-cols-2 gap-2">${field('t'+i,'Target pagi',t.v[s]?.[0]??0,'number','min="0"')}${field('a'+i,'Aktual sore',t.v[s]?.[1]??0,'number','min="0"')}</div>`).join('')}${btn('Simpan Target',`putT('${who||''}')`)}</div>`)}
+function putT(who){if(!who||(!lead()&&who!=me.u))return;const v={},row={ID:who+'_'+tdate,Tanggal:tdate,AA:name(who)};SRC.forEach((s,i)=>{v[s]=[+val('t'+i)||0,+val('a'+i)||0];row[s+' Target']=v[s][0];row[s+' Aktual']=v[s][1]});S.targets=S.targets.filter(x=>!(x.aa==who&&x.date==tdate));S.targets.push({aa:who,date:tdate,v});save();sync('Target Harian',row);alert('Target tersimpan.')}
+
+/* Akun & Admin */
+const GS=`function doPost(e) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var d = JSON.parse(e.postData.contents);
+    if (d.action) return ContentService.createTextOutput(JSON.stringify(akunApi(d)));
+    if (['Database AA','Riwayat Follow-Up','Target Harian'].indexOf(d.sheet) < 0) throw 'Tab tidak dikenal';
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sh = ss.getSheetByName(d.sheet) || ss.insertSheet(d.sheet);
+    var keys = Object.keys(d.row);
+    if (sh.getLastRow() === 0) sh.appendRow(keys);
+    var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+    var row = head.map(function (h) {
+      var v = d.row[h] == null ? '' : String(d.row[h]);
+      return /^[=+\\-@0]/.test(v) ? "'" + v : v;
+    });
+    var ids = sh.getRange(1, 1, sh.getLastRow(), 1).getValues().map(function (r) { return String(r[0]).replace(/^'/, ''); });
+    var i = ids.indexOf(String(d.row.ID));
+    sh.getRange(i < 0 ? sh.getLastRow() + 1 : i + 1, 1, 1, row.length).setValues([row]);
+    return ContentService.createTextOutput('{"ok":true}');
+  } finally {
+    lock.releaseLock();
+  }
+}
+function akunApi(d) {
+  var p = PropertiesService.getScriptProperties();
+  var A = JSON.parse(p.getProperty('AKUN') || 'null');
+  if (!A) {
+    A = { admin: { p: 'admin123', r: 'admin' } };
+    ['viona','putri','henny','yaya','diana','bila'].forEach(function (u) { A[u] = { p: u + '123', r: 'aa' }; });
+    p.setProperty('AKUN', JSON.stringify(A));
+  }
+  var has = Object.prototype.hasOwnProperty.call(A, d.u);
+  if (!has || A[d.u].p !== d.pw) return { ok: false };
+  var me = A[d.u];
+  if (d.action === 'login') return { ok: true, r: me.r };
+  if (d.action !== 'change' && me.r !== 'admin') return { ok: false };
+  if (d.action === 'list') return { ok: true, list: A };
+  var t = d.action === 'change' ? d.u : d.target;
+  if (d.action === 'del') {
+    if (t === d.u) return { ok: false };
+    delete A[t];
+  } else {
+    if (!d.baru || d.baru.length < 6) return { ok: false };
+    A[t] = { p: d.baru, r: A[t] ? A[t].r : (d.r === 'admin' ? 'admin' : 'aa') };
+  }
+  p.setProperty('AKUN', JSON.stringify(A));
+  return { ok: true };
+}`;
+function akun(){
+ V(`<h2>${lead()?'Admin':'Akun'} <span id="sync" class="badge bg-slate-100">${status()}</span></h2><div class="card space-y-2"><b>Ubah Password</b>${field('old','Password Lama','','password')}${field('n1','Password Baru (min. 6 karakter)','','password')}${field('n2','Konfirmasi','','password')}${btn('Ubah Password','chpw()')}</div>
+ ${lead()?`<div class="card space-y-2"><b>Akun Tim</b>${S.users.map(u=>`<div class="flex flex-wrap gap-2 items-center"><span class="flex-1">${esc(u.n)} (${u.r=='aa'?'AA':'Leader'})</span>${u.u==me.u?'':btn('Reset',`rpw('${u.u}')`,'alt')+btn('Ubah',`spw('${u.u}')`,'alt')+(u.u=='admin'?'':btn('Hapus',`rmu('${u.u}')`,'alt'))}</div>`).join('')}<div class="grid grid-cols-2 gap-2">${field('nu','Username baru')}${sel('nr','Peran',[['aa','AA'],['admin','Leader']],'aa')}</div>${btn('Tambah Akun','addU()')}</div>
+ <div class="card space-y-2"><b>Google Sheets</b>${field('url','URL Web App Apps Script',S.url,'url')}${btn('Simpan & Kirim Semua Data','setUrl()')} ${btn('Salin Kode Code.gs','copyGS()','alt')}<textarea id="gs" rows="6" readonly class="font-mono text-xs">${esc(GS)}</textarea></div>
+ <div class="card flex flex-wrap gap-2 items-center">${btn('Export CSV','csv()','alt')}${btn('Backup JSON','backup()','alt')}<label class="btn alt !mb-0">Restore JSON<input type="file" accept=".json" class="hidden" onchange="restore(this.files[0])"></label></div>`:''}${btn('Keluar','out()','alt w-full')}`)}
+function chpw(){const o=$('#old').value,a=$('#n1').value;if(o!=me.p)return alert('Password lama salah.');if(a.length<6||a!=$('#n2').value)return alert('Password baru minimal 6 karakter dan harus sama dengan konfirmasi.');me.p=a;save();render();alert('Password diubah.')}
+const U=u=>lead()&&S.users.find(x=>x.u==u);
+function rpw(u){const x=U(u);if(x&&confirm('Reset ke '+u+'123?')){x.p=u+'123';save()}}
+function spw(u){const x=U(u),p=x&&prompt('Password baru untuk '+x.n+' (min. 6)');if(p&&p.length>=6){x.p=p;save();alert('Password diubah.')}else if(p)alert('Minimal 6 karakter.')}
+function rmu(u){if(U(u)&&u!=me.u&&confirm('Hapus akun '+u+'? Datanya tetap tersimpan.')){S.users=S.users.filter(x=>x.u!=u);save();render()}}
+function addU(){const u=val('nu').toLowerCase().replace(/[^a-z0-9]/g,'');if(!lead()||!u||S.users.some(x=>x.u==u))return alert('Username kosong atau sudah dipakai.');S.users.push(mk(u,val('nr')));if(val('nr')=='admin')S.users.at(-1).p=u+'123';save();render()}
+function setUrl(){const u=val('url');if(u&&!u.startsWith('https://script.google.com/'))return alert('URL harus diawali https://script.google.com/');S.url=u;S.live=false;S.q=[];S.p.forEach(sheetP);S.logs.forEach(l=>sync('Riwayat Follow-Up',{ID:l.id,Tanggal:l.date,AA:name(l.aa),Prospek:l.nama,Status:l.st,Catatan:l.note}));S.targets.forEach(t=>{const row={ID:t.aa+'_'+t.date,Tanggal:t.date,AA:name(t.aa)};for(const s in t.v){row[s+' Target']=t.v[s][0];row[s+' Aktual']=t.v[s][1]}sync('Target Harian',row)});save();render()}
+function copyGS(){const t=$('#gs');t.select();navigator.clipboard?.writeText(GS).catch(()=>{});document.execCommand('copy');alert('Kode disalin.')}
+function dl(n,t,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type}));a.download=n;a.click()}
+function csv(){const k=['aa','nama','hp','kerja','alamat','src','st','hot','app','regol','closing','link','calls','last','next','note','created'];const q=v=>{v=String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};dl(`prospek-${today()}.csv`,'\ufeff'+[k,...mine(S.p).map(p=>k.map(x=>p[x]))].map(r=>r.map(q).join(',')).join('\n'),'text/csv')}
+function backup(){if(lead())dl(`backup-${today()}.json`,JSON.stringify({users:S.users.map(({p,...u})=>u),p:S.p,logs:S.logs,targets:S.targets}),'application/json')}
+async function restore(f){if(!lead()||!f)return;try{const d=JSON.parse(await f.text());if(![d.users,d.p,d.logs,d.targets].every(Array.isArray))throw 0;
+ const okId=x=>/^[a-z0-9]+$/.test(x);if(!d.users.every(u=>okId(u.u))||!d.p.every(p=>okId(p.id)&&okId(p.aa)&&typeof p.nama=='string'&&typeof p.hp=='string'&&ST.includes(p.st)))throw 0;
+ if(!confirm('Ganti semua prospek, log, dan target dengan isi backup?'))return;
+ d.users.forEach(u=>{if(!S.users.some(x=>x.u==u.u))S.users.push(mk(u.u,u.r=='admin'?'admin':'aa'))});
+ S.p=d.p.map(p=>({...p,hot:p.hot=='Hot'?'Hot':'Cold',calls:+p.calls||0,...Object.fromEntries(['created','app','regol','closing','last','next'].map(k=>[k,/^\d{4}-\d\d-\d\d$/.test(p[k])?p[k]:'']))}));
+ S.logs=d.logs;S.targets=d.targets;save();render();alert('Restore berhasil.')}catch(e){alert('File backup tidak valid.')}}
+/* Akun terpusat di Apps Script */
+if(API){
+ S.url=API;
+ const api=async o=>{try{return await(await fetch(API,{method:'POST',body:JSON.stringify(o)})).json()}catch(e){return{ok:false}}};
+ const adm=o=>api({u:me.u,pw:me.p,...o});
+ const gagal='Gagal. Periksa isian dan koneksi internet.';
+ login=async()=>{const u=val('u').toLowerCase().replace(/\s/g,''),pw=$('#pw').value,r=await api({action:'login',u,pw});if(!r.ok)return alert('Login gagal. Periksa username, password, dan internet.');if(!S.users.some(x=>x.u==u))S.users.push(mk(u,r.r));me={u,n:cap(u),r:r.r,p:pw};page='dash';F={};save();render();flush()};
+ chpw=async()=>{const old=$('#old').value,a=$('#n1').value;if(old!=me.p)return alert('Password lama salah.');if(a.length<6||a!=$('#n2').value)return alert('Minimal 6 karakter dan konfirmasi harus sama.');if(!(await api({action:'change',u:me.u,pw:old,baru:a})).ok)return alert(gagal);me.p=a;render();alert('Password diubah.')};
+ const set=async(target,baru,r)=>{const ok=(await adm({action:'set',target,baru,r})).ok;alert(ok?'Tersimpan.':gagal);return ok};
+ rpw=u=>{if(lead()&&confirm('Reset password '+u+' ke '+u+'123?'))set(u,u+'123')};
+ spw=u=>{const p=lead()&&prompt('Password baru untuk '+u+' (min. 6)');if(p)set(u,p)};
+ rmu=async u=>{if(!lead()||u==me.u||!confirm('Hapus akun '+u+'?'))return;if(!(await adm({action:'del',target:u})).ok)return alert(gagal);S.users=S.users.filter(x=>x.u!=u);save();render()};
+ addU=async()=>{const u=val('nu').toLowerCase().replace(/[^a-z0-9]/g,''),r=val('nr');if(!lead()||!u||S.users.some(x=>x.u==u))return alert('Username kosong atau sudah dipakai.');if(await set(u,u+'123',r)){S.users.push(mk(u,r));save();render()}};
+ window.lihat=async()=>{const r=await adm({action:'list'});if(!r.ok)return alert(gagal);open_('<h2>Password tim</h2>'+Object.entries(r.list).map(([u,a])=>`<div class="flex justify-between"><span>${esc(u)}</span><b>${esc(a.p)}</b></div>`).join('')+btn('Tutup','closeM()','alt'))};
+ const dasar=akun;akun=()=>{dasar();if(lead())$('#view').insertAdjacentHTML('beforeend',btn('Lihat Password Tim','lihat()','w-full'))};
+}
+window.addEventListener('online',flush);
+render();
+</script>
+</body>
+</html>
